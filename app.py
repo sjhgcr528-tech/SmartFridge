@@ -102,6 +102,105 @@ def summary_tab():
   )
 
 
+# --- [가계부 페이지 & 지출 API] ---
+@app.route("/ledger")
+def ledger_tab():
+  today = date.today()
+  today_str = today.strftime("%Y-%m-%d")
+  current_month_str = today.strftime("%Y-%m")  # 예: "2026-11" (월별 집계 키)
+  day_of_month = today.day  # 오늘 날짜(1~31)
+
+  ledger_items = database.get("ledger", [])
+
+  # 오늘 소비량
+  today_spent = sum(
+      item.get("amount", 0)
+      for item in ledger_items
+      if item.get("date") == today_str
+  )
+
+  # 이번 달 소비량 (월별로 저장된 내역 중 현재 월만 합산 -> 달이 바뀌면 자동 초기화)
+  monthly_items = [
+      item
+      for item in ledger_items
+      if item.get("date", "").startswith(current_month_str)
+  ]
+  monthly_spent = sum(item.get("amount", 0) for item in monthly_items)
+
+  # 하루 평균 소비량 = 오늘까지 쓴 지출(이번 달 지출) / 오늘 날짜
+  daily_avg = round(monthly_spent / day_of_month) if day_of_month > 0 else 0
+
+  # 최신순 정렬
+  sorted_items = sorted(
+      ledger_items,
+      key=lambda x: (x.get("date", ""), x.get("id", 0)),
+      reverse=True,
+  )
+
+  return render_template(
+      "Ledger_tab.html",
+      today_spent=today_spent,
+      monthly_spent=monthly_spent,
+      daily_avg=daily_avg,
+      current_month=current_month_str,
+      day_of_month=day_of_month,
+      items=sorted_items,
+  )
+
+
+@app.route("/api/add-expense", methods=["POST"])
+def add_expense():
+  data = request.json or {}
+  title = (data.get("title") or "").strip()
+  amount_raw = data.get("amount")
+  date_str = (data.get("date") or date.today().strftime("%Y-%m-%d")).strip()
+
+  try:
+    amount = int(amount_raw)
+  except (TypeError, ValueError):
+    return jsonify({"success": False, "message": "금액은 숫자로 입력해주세요."})
+
+  if not title or amount <= 0:
+    return jsonify({
+        "success": False,
+        "message": "내역과 0보다 큰 금액을 입력해주세요.",
+    })
+
+  # 날짜 형식 검증
+  try:
+    datetime.strptime(date_str, "%Y-%m-%d")
+  except ValueError:
+    date_str = date.today().strftime("%Y-%m-%d")
+
+  month_key = date_str[:7]  # "YYYY-MM"
+  new_entry = {
+      "id": int(datetime.now().timestamp() * 1000),
+      "title": title,
+      "amount": amount,
+      "date": date_str,
+      "month": month_key,
+  }
+
+  database.setdefault("ledger", []).append(new_entry)
+  save_database(database)
+  return jsonify({"success": True, "message": "지출이 등록되었습니다."})
+
+
+@app.route("/api/delete-expense", methods=["POST"])
+def delete_expense():
+  data = request.json or {}
+  expense_id = data.get("id")
+  ledger_items = database.get("ledger", [])
+  updated = [item for item in ledger_items if item.get("id") != expense_id]
+
+  if len(updated) != len(ledger_items):
+    database["ledger"] = updated
+    save_database(database)
+    return jsonify({"success": True})
+
+  return jsonify({"success": False, "message": "삭제할 내역을 찾지 못했습니다."})
+
+
 @app.route("/recipes")
 def recipes_tab():
   return render_template("Recipes_tab.html")

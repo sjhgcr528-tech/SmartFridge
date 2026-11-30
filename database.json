@@ -2,13 +2,13 @@
     "InFridge": [
         {
             "name": "김치",
-            "remaining_days": -5,
+            "remaining_days": -12,
             "expiry_date": "2026-11-18",
             "status": "danger"
         },
         {
             "name": "우유",
-            "remaining_days": 41,
+            "remaining_days": 34,
             "expiry_date": "2027-01-03",
             "status": "safe"
         }
@@ -16,7 +16,7 @@
     "InFreezer": [
         {
             "name": "아이스크림",
-            "remaining_days": -21,
+            "remaining_days": -28,
             "expiry_date": "2026-11-02",
             "status": "danger"
         }
@@ -24,13 +24,13 @@
     "InCabinet": [
         {
             "name": "밥",
-            "remaining_days": -20,
+            "remaining_days": -27,
             "expiry_date": "2026-11-03",
             "status": "danger"
         },
         {
             "name": "밥",
-            "remaining_days": -20,
+            "remaining_days": -27,
             "expiry_date": "2026-11-03",
             "status": "danger"
         }

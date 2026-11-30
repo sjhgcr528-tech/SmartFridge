@@ -1,0 +1,32 @@
+{
+    "InFridge": [
+        {
+            "name": "김치",
+            "remaining_days": -12,
+            "expiry_date": "2026-11-18",
+            "status": "danger"
+        }
+    ],
+    "InFreezer": [
+        {
+            "name": "아이스크림",
+            "remaining_days": -28,
+            "expiry_date": "2026-11-02",
+            "status": "danger"
+        }
+    ],
+    "InCabinet": [
+        {
+            "name": "밥",
+            "remaining_days": -27,
+            "expiry_date": "2026-11-03",
+            "status": "danger"
+        },
+        {
+            "name": "밥",
+            "remaining_days": -27,
+            "expiry_date": "2026-11-03",
+            "status": "danger"
+        }
+    ]
+}

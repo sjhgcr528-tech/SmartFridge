@@ -1,6 +1,13 @@
 <!DOCTYPE html>
 <html lang="ko">
 <head>
+  <script>
+    (function () {
+      const direction = sessionStorage.getItem('tabSlideDirection') || 'right';
+      document.documentElement.classList.add('tab-slide-' + direction);
+      sessionStorage.removeItem('tabSlideDirection');
+    })();
+  </script>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Smart Fridge</title>
@@ -500,6 +507,31 @@
     .url-btn.reset { background: #fff3e0; color: #e65100; margin-right: auto; }
     .url-btn.save { background: #2e7d32; color: #fff; }
 
+
+
+    /* 탭 순서에 따라 내부 콘텐츠만 좌우로 슬라이드 */
+    @keyframes contentSlideFromLeft {
+      from { transform: translateX(-100%); }
+      to { transform: translateX(0); }
+    }
+    @keyframes contentSlideFromRight {
+      from { transform: translateX(100%); }
+      to { transform: translateX(0); }
+    }
+    .content-scroll { min-width: 0; }
+    .tab-slide-right .content-scroll {
+      animation: contentSlideFromLeft 0.28s ease-out both;
+    }
+    .tab-slide-left .content-scroll {
+      animation: contentSlideFromRight 0.28s ease-out both;
+    }
+    .tab-slide-right .header,
+    .tab-slide-right .status-banner { animation: contentSlideFromLeft 0.28s ease-out both; }
+    .tab-slide-left .header,
+    .tab-slide-left .status-banner { animation: contentSlideFromRight 0.28s ease-out both; }
+    @media (prefers-reduced-motion: reduce) {
+      .content-scroll, .header, .status-banner { animation: none; }
+    }
   </style>
 </head>
 <body>
@@ -634,11 +666,11 @@
         <i class="fa-solid fa-chart-pie"></i>
         <span>통계</span>
       </a>
-      <a class="nav-item" href="/">
+      <a class="nav-item" href="/" onclick="sessionStorage.setItem('tabSlideDirection', 'left')">
         <i class="fa-solid fa-snowflake"></i>
         <span>냉장고</span>
       </a>
-      <a class="nav-item" href="/recipes">
+      <a class="nav-item" href="/recipes" onclick="sessionStorage.setItem('tabSlideDirection', 'left')">
         <i class="fa-solid fa-book-open"></i>
         <span>레시피</span>
       </a>
@@ -658,6 +690,78 @@
       </div>
     </div>
   </div>
+
+
+<script>
+(function () {
+  const app = document.querySelector('.app-container');
+  const incomingDirection = document.documentElement.classList.contains('tab-slide-left') ? 'left' : 'right';
+  const saved = sessionStorage.getItem('previousTabSnapshot');
+  if (saved && app) {
+    try {
+      const snapshot = JSON.parse(saved);
+      sessionStorage.removeItem('previousTabSnapshot');
+      const overlay = document.createElement('div');
+      overlay.className = 'previous-tab-overlay';
+      Object.assign(overlay.style, {
+        position: 'absolute', top: '0', left: '0', width: '100%', height: '100%',
+        overflow: 'hidden', pointerEvents: 'none', zIndex: '50', background: 'transparent'
+      });
+      (snapshot.items || []).forEach(item => {
+        const holder = document.createElement('div');
+        holder.innerHTML = item.html;
+        const oldElement = holder.firstElementChild;
+        if (!oldElement) return;
+        const nodes = [oldElement, ...oldElement.querySelectorAll('*')];
+        nodes.forEach((node, index) => {
+          (item.styles[index] || []).forEach(([name, value, priority]) => node.style.setProperty(name, value, priority));
+        });
+        Object.assign(oldElement.style, {
+          position: 'absolute', top: item.top + 'px', left: item.left + 'px',
+          width: item.width + 'px', height: item.height + 'px', margin: '0',
+          transform: 'none', animation: 'none', right: 'auto', bottom: 'auto'
+        });
+        overlay.appendChild(oldElement);
+      });
+      app.appendChild(overlay);
+      overlay.animate(
+        [{ transform: 'translateX(0)' }, { transform: 'translateX(' + (incomingDirection === 'left' ? '-100%' : '100%') + ')' }],
+        { duration: 280, easing: 'ease-out', fill: 'forwards' }
+      ).onfinish = () => overlay.remove();
+    } catch (error) {
+      sessionStorage.removeItem('previousTabSnapshot');
+      console.warn('이전 탭 화면을 복원하지 못했습니다.', error);
+    }
+  }
+  const header = document.querySelector('.header');
+  const currentContent = document.querySelector('.content-scroll');
+  if (app && header && currentContent) {
+    document.querySelectorAll('.navbar .nav-item').forEach(link => {
+      link.addEventListener('click', () => {
+        const appRect = app.getBoundingClientRect();
+        // 통계 탭의 경고 바도 헤더·본문과 같은 전환 그룹에 포함합니다.
+        const statusBanner = document.querySelector('.status-banner');
+        const animatedElements = [header, statusBanner, currentContent].filter(Boolean);
+        const items = animatedElements.map(element => {
+          const rect = element.getBoundingClientRect();
+          const nodes = [element, ...element.querySelectorAll('*')];
+          const styles = nodes.map(node => {
+            const computed = getComputedStyle(node), declarations = [];
+            for (let i = 0; i < computed.length; i++) {
+              const name = computed[i];
+              declarations.push([name, computed.getPropertyValue(name), computed.getPropertyPriority(name)]);
+            }
+            return declarations;
+          });
+          return { html: element.outerHTML, styles, top: rect.top - appRect.top, left: rect.left - appRect.left, width: rect.width, height: rect.height };
+        });
+        try { sessionStorage.setItem('previousTabSnapshot', JSON.stringify({items})); }
+        catch (error) { console.warn('이전 탭 화면을 저장하지 못했습니다.', error); }
+      });
+    });
+  }
+})();
+</script>
 
 </body>
 <script>

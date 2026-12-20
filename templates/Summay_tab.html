@@ -362,6 +362,47 @@
       display: flex;
       flex-direction: column;
       padding: 6px 0;
+      flex: 1;
+      overflow-y: auto;
+    }
+
+    .drawer-footer {
+      margin-top: auto;
+      border-top: 1px solid #ececec;
+      padding: 12px 16px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background-color: #fafafa;
+    }
+
+    .drawer-footer-btn {
+      background: none;
+      border: none;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 13px;
+      font-weight: 500;
+      color: #444;
+      cursor: pointer;
+      padding: 6px 8px;
+      border-radius: 8px;
+      transition: background-color 0.2s ease, color 0.2s ease;
+    }
+
+    .drawer-footer-btn:hover {
+      background-color: #e8f5e9;
+      color: #2e7d32;
+    }
+
+    .drawer-footer-btn.logout:hover {
+      background-color: #ffebee;
+      color: #d32f2f;
+    }
+
+    .drawer-footer-btn i {
+      font-size: 15px;
     }
 
     .drawer-item {
@@ -490,6 +531,7 @@
           <i class="fa-solid fa-xmark"></i>
         </button>
       </div>
+
       <div class="drawer-list">
         <button type="button" class="drawer-item" id="openUrlModalBtn">
           <span class="drawer-item-left">
@@ -504,6 +546,18 @@
             <span>가계부</span>
           </span>
           <i class="fa-solid fa-chevron-right drawer-arrow"></i>
+        </button>
+      </div>
+
+      <!-- 사이드바 하단 버튼 영역 -->
+      <div class="drawer-footer">
+        <button type="button" class="drawer-footer-btn" id="darkModeBtn" title="다크모드">
+          <i class="fa-solid fa-moon"></i>
+          <span>다크모드</span>
+        </button>
+        <button type="button" class="drawer-footer-btn logout" id="logoutBtn" title="로그아웃">
+          <i class="fa-solid fa-right-from-bracket"></i>
+          <span>로그아웃</span>
         </button>
       </div>
     </aside>

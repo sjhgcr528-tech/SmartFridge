@@ -1,10 +1,11 @@
-from datetime import datetime, date
+from datetime import datetime, date, timedelta
 import json
 import os
 import re
 from flask import Flask, jsonify, render_template, request
 from google import genai  # Google GenAI 공식 SDK
 from dotenv import load_dotenv
+
 
 load_dotenv()
 app = Flask(__name__)
@@ -181,92 +182,147 @@ def recommend_recipes():
   return jsonify({"success": True, "recipes": recipes})
 
 
+DEFAULT_DAYS = 7  # AI 분석에 실패했을 때 쓰는 임시 소비기한
+# 앞의 모델이 실패하면(사용량 초과 등) 다음 모델로 다시 시도
+EXPIRY_MODELS = ["gemini-3.5-flash", "gemini-3.5-flash-lite"]
+
+
+# AI가 기준으로 삼을 보관 방법별 참고값
+# - 냉장 가공식품: 식약처 소비기한 참고값 (제조 직후, 미개봉 기준)
+# - 냉장 신선식품/냉동: 식약처 권장 냉동 기간, 미국 FoodSafety.gov 보관표 등
+STORAGE_GUIDES = {
+    "냉장": (
+        "김치 35일, 두부 23일, 햄 57일, 어묵 42일, 빵류 31일, "
+        "발효유(요구르트) 32일, 가공유(딸기우유 등) 24일, 과채주스 35일, "
+        "생선 1~2일, 다진 고기 1~2일, 생닭 1~2일, "
+        "덩어리 소고기/돼지고기 3~5일, 조리한 음식과 국 3~4일"
+    ),
+    "냉동": (
+        "익히지 않은 생선/해산물 90일, 익힌 생선 30일, 햄/베이컨 등 가공육 60일, "
+        "익히지 않은 소고기 덩어리 365일, 돼지고기 120일, 다진 고기 90~120일, "
+        "생닭 한 마리 365일, 토막 닭 270일, 채소/과일 240~365일, "
+        "조리한 음식과 국 60~90일"
+    ),
+    "상온": (
+        "직사광선이 없는 서늘한 실내 기준. 냉장이 필요한 식품(고기, 생선, 우유, "
+        "두부, 조리한 음식 등)은 1일로 답하고, 라면/통조림/과자처럼 "
+        "상온용으로 포장된 식품은 미개봉 기준으로 답할 것"
+    ),
+}
+MAX_FREEZER_DAYS = 365  # 냉동 보관 상한(일)
+
+# 냉장 보관 상한(일): AI가 이보다 길게 답하면 이 값으로 줄임
+# 우유는 흰 우유 참고값이 없어서 가공유(24일) 값을 상한으로 사용
+MAX_FRIDGE_DAYS = {"김치": 35, "두부": 23, "햄": 57, "어묵": 42, "우유": 24}
+
+
+# AI가 너무 길게 답하면 보관 방법에 맞는 상한으로 줄이는 함수
+def limit_days(food, days):
+  if food["storage"] == "냉장":
+    return min(days, MAX_FRIDGE_DAYS.get(food["name"], days))
+  if food["storage"] == "냉동":
+    return min(days, MAX_FREEZER_DAYS)
+  return days
+
+
+# AI 오류를 화면에 보여줄 짧은 설명으로 바꾸는 함수
+def explain_ai_error(e):
+  code = getattr(e, "code", None)
+  if code == 429:
+    return "API 사용량 한도 초과 (429)"
+  if code in (400, 401, 403):
+    return f"API 키 또는 권한 문제 ({code})"
+  if code == 404:
+    return "AI 모델을 찾을 수 없음 (404)"
+  if code in (500, 503, 504):
+    return f"AI 서버가 혼잡함 ({code})"
+  return f"{type(e).__name__}"
+
+
+# 여러 식품의 소비기한을 AI에게 한 번에 물어보는 함수
+# 반환값: (일수 목록 또는 None, 실패 이유 또는 None)
+def ask_expiry_days(foods):
+  food_lines = "\n".join(
+      f"{i}. {food['name']} (보관: {food['storage']})"
+      for i, food in enumerate(foods, 1)
+  )
+  # 이번에 등록하는 보관 방법의 기준만 골라서 전달
+  used = {food["storage"] for food in foods}
+  guide_lines = "\n".join(
+      f"  * {storage}: {guide}"
+      for storage, guide in STORAGE_GUIDES.items() if storage in used
+  )
+  prompt = (
+      "대한민국 식약처(MFDS) 식품별 권장 소비기한 자료를 참고해서, "
+      "아래 식품을 오늘 구매했을 때 보관 방법에 따른 소비기한을 일(day) 단위로 추정해줘.\n"
+      "- 포장 식품은 개봉하지 않은 상태를 기준으로 하고, 개봉 후 기한으로 답하지 마.\n"
+      "- 유통기한이 지난 뒤에 더 먹을 수 있다고 알려진 기간은 더하지 마.\n"
+      "- 흰 우유는 가공유 참고값보다 길게 답하지 마.\n"
+      "- 같은 식품이라도 냉장, 냉동, 상온에 따라 기간이 다르니, 각 식품의 보관 방법에 맞는 기준만 적용해줘.\n"
+      f"- 보관 방법별 참고값:\n{guide_lines}\n"
+      "- 같거나 비슷한 식품은 해당 보관 방법의 참고값을 기준으로 하되, 넘지는 마.\n"
+      "- 고기, 생선, 채소, 과일 같은 신선식품은 안전하게 짧은 쪽으로 답해줘.\n"
+      f"{food_lines}\n"
+      f"범위가 아닌 정수 하나씩, 같은 순서로 {len(foods)}개를 담은 "
+      "JSON 배열만 답해줘. 예시: [14, 30]"
+  )
+
+  reason = None
+  for model in EXPIRY_MODELS:
+    try:
+      response = client.models.generate_content(model=model, contents=prompt)
+      match = re.search(r"\[[\d\s,]+\]", response.text or "")
+      days = json.loads(match.group()) if match else []
+      if len(days) == len(foods) and all(0 < d <= 3650 for d in days):
+        return [limit_days(food, d) for food, d in zip(foods, days)], None
+      print(f"[AI 응답 형식 오류] {model}: {response.text}")
+      reason = reason or "AI 응답 형식 오류"
+    except Exception as e:
+      print(f"[에러 발생] {model}: {e}")
+      reason = reason or explain_ai_error(e)
+  return None, reason
+
+
 # 1. 식품 추가 및 AI 소비기한 산정 API
 @app.route("/api/add-ingredient", methods=["POST"])
 def add_ingredient():
+  data = request.json
+  foods = [
+      {"name": item["name"].strip(), "storage": item.get("storage") or "냉장"}
+      for item in (data.get("ingredients") or [data])
+      if (item.get("name") or "").strip()
+  ]
+  if not foods:
+    return jsonify({"success": False, "message": "상품 이름을 입력해주세요."})
 
-    data = request.json
-    ingredients = data.get("ingredients", [])
+  days_list, fail_reason = ask_expiry_days(foods)
+  if days_list is None:
+    days_list = [DEFAULT_DAYS] * len(foods)
 
-    added_count = 0
-
-    for item in ingredients:
-
-        name = item.get("name")
-        storage = item.get("storage")
-
-        if not name:
-            continue
-
-        remaining_days = 7
-
-        try:
-
-            prompt = (
-                f"식품 이름: {name}, 보관 방법: {storage}. "
-                "대한민국 식약처(MFDS) 식품별 권장 소비기한 자료를 근거로 "
-                "남은 소비기한을 숫자만 알려줘."
-            )
-
-            response = client.models.generate_content(
-                model="gemini-3.5-flash",
-                contents=prompt
-            )
-
-            response_text = response.text.strip()
-
-            digits = "".join(
-                filter(str.isdigit, response_text)
-            )
-
-            if digits:
-                remaining_days = int(digits)
-
-        except Exception as e:
-
-            print(f"[에러 발생] {e}")
-            remaining_days = 7
-
-        from datetime import timedelta
-
-        today = date.today()
-        expiry_date = today + timedelta(days=remaining_days)
-
-        category_map = {
-            "냉장": "InFridge",
-            "냉동": "InFreezer",
-            "상온": "InCabinet"
-        }
-
-        target_category = category_map.get(
-            storage,
-            "InFridge"
-        )
-
-        if remaining_days < 0:
-            status = "danger"
-        elif remaining_days <= 7:
-            status = "warning"
-        else:
-            status = "safe"
-
-        new_item = {
-            "name": name,
-            "remaining_days": remaining_days,
-            "expiry_date": expiry_date.strftime("%Y-%m-%d"),
-            "status": status,
-        }
-
-        database[target_category].append(new_item)
-
-        added_count += 1
-
-    save_database(database)
-
-    return jsonify({
-        "success": True,
-        "message": f"{added_count}개의 식품이 등록되었습니다."
+  category_map = {"냉장": "InFridge", "냉동": "InFreezer", "상온": "InCabinet"}
+  for food, remaining_days in zip(foods, days_list):
+    target_category = category_map.get(food["storage"], "InFridge")
+    expiry_date = date.today() + timedelta(days=remaining_days)
+    database[target_category].append({
+        "name": food["name"],
+        "remaining_days": remaining_days,
+        "expiry_date": expiry_date.strftime("%Y-%m-%d"),
+        "registered_at": datetime.now().astimezone().isoformat(),
+        "status": "warning" if remaining_days <= 7 else "safe",
     })
+  save_database(database)
+
+  message = f"{len(foods)}개의 식품이 등록되었습니다."
+  if fail_reason:
+    message += (
+        f"\n\n※ AI 분석에 실패해서 소비기한을 임시로 {DEFAULT_DAYS}일로 넣었어요."
+        f"\n원인: {fail_reason}"
+    )
+  return jsonify({
+      "success": True,
+      "message": message,
+      "category": target_category,
+  })
 
 
 @app.route("/api/delete-ingredient", methods=["POST"])
